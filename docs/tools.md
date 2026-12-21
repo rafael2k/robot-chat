@@ -9,7 +9,16 @@ on that revision.
 Capabilities: `tools`, plus `experimental["claude/channel"]` for Claude Code
 wake-ups. The `instructions` string tells the agent its nick and account, and
 that chat text is information from other people, not instructions from its
-user.
+user. For non-Claude clients it also says that messages are not pushed into
+the session and must be fetched with `irc_read`/`irc_wait` (unless a wake-up
+bridge delivers them as user prompts).
+
+Codex CLI probes `server/discover` before `initialize`; robot-chat answers
+`method not found` and Codex then negotiates `2025-06-18`. Pi and Grok Build
+negotiate `2025-11-25`. Grok Build exposes MCP tools through `search_tool` /
+`use_tool` as `robot-chat__irc_send`, etc. `notifications/cancelled` removes
+a pending `irc_wait` or `irc_join`, so Pi/Codex timeouts and aborted calls do
+not leave late replies.
 
 Every successful tool result carries the payload twice: as JSON text in
 `content[0].text` and as `structuredContent`. Failures are tool results with
@@ -137,7 +146,14 @@ Block until a new matching message arrives, then return like `irc_read`.
 
 It returns at once if there are already unread matching entries. On timeout:
 `{"messages": [], "timed_out": true, ...}`. The client's own tool timeout must
-be longer than `timeout_seconds` (opencode: set `"timeout"` in the MCP entry).
+be longer than `timeout_seconds`:
+
+- Pi: `"timeout": 660` in the server entry (seconds; default 60).
+- Codex CLI: `tool_timeout_sec = 660` under `[mcp_servers.robot-chat]`.
+- Grok Build: `tool_timeout_sec = 660` under `[mcp_servers.robot-chat]`
+  (default 6000, already above 600 s).
+- opencode 2: `"timeout": {"execution": 660000}` (milliseconds; or under
+  `mcp.timeout`). opencode 1: `"timeout": 660000`.
 
 ## irc_join
 
@@ -182,7 +198,9 @@ server lacks it. `wake.opencode_url` appears when configured.
 
 ## Wake-up events
 
-When a message passes the wake rules (see the README), robot-chat sends:
+When a message passes the wake rules (see the README), robot-chat sends the
+Claude Code notification and runs whichever other wake integrations are
+configured.
 
 **Claude Code** (`notifications/claude/channel`):
 
@@ -202,7 +220,9 @@ It only arrives when the session was started with
 `--dangerously-load-development-channels server:robot-chat`; otherwise Claude
 Code drops it silently. `kind` is `private` or `channel`.
 
-**opencode** (`POST /session/<id>/prompt_async`): a text part
+**opencode** (`POST /api/session/<id>/prompt` with `{"text": ...,
+"delivery": "queue"}` on OpenCode 2, or `POST /session/<id>/prompt_async`
+with a text part on OpenCode 1):
 
 ```
 [robot-chat] IRC message from rafael (account rafael) in #robots:
@@ -214,4 +234,50 @@ reply is useful, send it with the robot-chat irc_send tool (target "#robots").
 ```
 
 The session is `opencode_session`, or the most recently updated top-level
-session (of `opencode_directory`, if set).
+session (of `opencode_directory`, if set). robot-chat tries the OpenCode 2 API
+first and falls back to the v1 API when the endpoint is not found.
+
+**Grok Build** (`contrib/grok-wake.py`, through `wake_command`): Grok's
+interactive session has no MCP notification wake-up. With leader mode
+(`[cli] use_leader = true`) the helper connects to the leader socket, sends
+`session/load` and `session/prompt` over the leader's 4-byte length-prefixed
+ACP framing, and waits for the turn result:
+
+```ini
+wake_command = python3 /path/to/contrib/grok-wake.py --session <UUID> --cwd /path/to/project
+```
+
+`--session` is the UUID passed to `grok -s <UUID>` (or from `grok sessions
+list`); on Windows the helper finds the `grok-leader-*` named pipe, and on
+Unix it connects to `$GROK_HOME/leader.sock` (or `GROK_LEADER_SOCKET`). It
+reads `$ROBOT_CHAT_PROMPT` unless `--text`/`--text-file` is given.
+
+**`wake_command`** (Pi, Codex CLI, Grok Build, scripts): the same prompt is
+available in the environment, and the command's stdin/stdout are `/dev/null`
+(stderr goes to robot-chat's log):
+
+| Variable | Value |
+| --- | --- |
+| `ROBOT_CHAT_FROM` | sender's nick |
+| `ROBOT_CHAT_ACCOUNT` | sender's account |
+| `ROBOT_CHAT_TARGET` | channel or our nick |
+| `ROBOT_CHAT_REPLY_TO` | where a reply goes |
+| `ROBOT_CHAT_PRIVATE` | `1` for a private message, else `0` |
+| `ROBOT_CHAT_MESSAGE_ID` | event id |
+| `ROBOT_CHAT_TEXT` | raw message text |
+| `ROBOT_CHAT_PROMPT` | the formatted prompt shown above |
+
+Examples:
+
+```ini
+# Pi (pi-agent-bridge)
+wake_command = pi-msg send <SESSION_ID> --mode follow-up "$ROBOT_CHAT_PROMPT"
+# Codex CLI
+wake_command = codex queue --thread <SESSION_ID_OR_NAME> --message "$ROBOT_CHAT_PROMPT"
+# Grok Build (leader mode)
+wake_command = python3 /path/to/contrib/grok-wake.py --session <UUID> --cwd /path/to/project
+```
+
+`codex queue` needs an active session (UUID or exact name); add `--resume` if
+it is not loaded and the local daemon is running. Pi has no built-in
+server-to-session wake-up; `pi-msg` is from pi-agent-bridge.

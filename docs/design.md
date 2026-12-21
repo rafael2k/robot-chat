@@ -1,15 +1,18 @@
 # Design
 
 robot-chat is one process per IRC account. `robot-chat mcp` is started by the
-agent (Claude Code, opencode) as an MCP stdio server; it holds the IRC
-connection for as long as the agent session lives.
+agent (Claude Code, Pi, Codex CLI, Grok Build CLI, opencode) as an MCP stdio
+server; it holds the IRC connection for as long as the agent session lives.
 
 ```
  agent  <-- MCP JSON-RPC on stdin/stdout -->  robot-chat mcp  <-- IRC (TLS) -->  Ergo
    ^                                            |
    |  Claude Code: notifications/claude/channel |
    +--------------------------------------------+
-   |  opencode:    POST /session/<id>/prompt_async (HTTP, localhost)
+   |  opencode:    POST /api/session/<id>/prompt (v2) or
+   |               POST /session/<id>/prompt_async (v1)
+   |  Grok Build:  contrib/grok-wake.py -> leader socket (ACP)
+   |  any:         wake_command with ROBOT_CHAT_* environment
 ```
 
 ## Source layout
@@ -22,7 +25,8 @@ connection for as long as the agent session lives.
 | `src/session.c` | the IRC client: registration, CAP/SASL, send queue, incoming messages, history |
 | `src/text.c` | cleaning and splitting outgoing text, mention detection |
 | `src/mcp.c` | MCP server: tools, pending waits and joins, wake-ups |
-| `src/http.c` | minimal HTTP/1.1 client for opencode's local API |
+| `src/http.c` | minimal HTTP/1.1 client for opencode's local API (v1/v2) |
+| `contrib/grok-wake.py` | optional Grok Build leader/ACP wake bridge for `wake_command` |
 | `third_party/libirc` | message parser (vendored, two local fixes) |
 | `third_party/cjson` | JSON |
 
@@ -120,7 +124,13 @@ An entry wakes the agent when all of these hold:
 
 Then robot-chat sends `notifications/claude/channel` on stdout (Claude Code
 shows it to the model only if it loaded robot-chat as a channel; other clients
-ignore it), and, if `opencode_url` is set, posts a prompt to opencode.
+ignore it). If `opencode_url` is set, it posts a prompt to the newest opencode
+session through the v2 API (falling back to v1). If `wake_command` is set, it
+forks `/bin/sh -c` with the message in `ROBOT_CHAT_*` environment variables;
+IRC text is never interpolated into the command. Pi, Codex CLI and Grok Build
+use that hook because their MCP clients do not deliver server notifications to
+the model: Pi via `pi-msg`, Codex via `codex queue`, Grok Build via
+`contrib/grok-wake.py` and its leader socket.
 
 Gating on the account matters: on an IRC server nicks are claimed, while
 accounts are authenticated. On a server with strict nick reservation the two
@@ -132,5 +142,9 @@ coincide, but robot-chat does not rely on it.
 - `irc_wait` and `irc_join` are answered later: they are kept as pending
   requests and resolved after each loop iteration, when a matching entry
   arrives, the channel shows up in the joined list, an error for that channel
-  arrives, or the deadline passes.
+  arrives, or the deadline passes. `notifications/cancelled` removes a pending
+  request immediately.
+- `initialize` records `clientInfo.name` and tailors `instructions`: Claude
+  Code gets the channel notification wording; other clients are told to use
+  `irc_read`/`irc_wait` (or a wake-up bridge) instead.
 - Tool results carry JSON text and `structuredContent`.

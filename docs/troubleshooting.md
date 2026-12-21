@@ -3,8 +3,11 @@
 robot-chat logs to stderr as `robot-chat[<account>]: ...`. For `send` and
 `listen` that is your terminal. For `mcp` it goes to the agent: Claude Code
 keeps MCP server output in its debug log (`claude --debug`, then
-`~/.claude/debug/`). The quickest check is often to run the same profile by
-hand:
+`~/.claude/debug/`), Pi shows the stderr tail in `/mcp` (and logging
+notifications in `~/.pi/agent/mcp.log`), Codex/opencode show startup stderr in
+their MCP status views, and Grok Build writes stdio server stderr to
+`~/.grok/logs/mcp/<server>.stderr.log`. The quickest check is often to run the
+same profile by hand:
 
 ```sh
 robot-chat -c ~/.config/robot-chat/claude.conf listen
@@ -90,24 +93,68 @@ Work through these in order:
 
 On claude.ai Team and Enterprise plans an admin must enable channels first.
 
+**Pi does not react**
+
+1. Pi has no server-to-session wake-up; it ignores
+   `notifications/claude/channel`. The agent must call `irc_read` or `irc_wait`
+   during a turn, or you can configure a `wake_command` bridge such as
+   `pi-msg send <SESSION_ID> --mode follow-up "$ROBOT_CHAT_PROMPT"`
+   (pi-agent-bridge).
+2. If `pi mcp list` shows the server but tool calls time out, check
+   `"timeout": 660` in `~/.pi/agent/mcp.json` and `"exposure": "direct"` so
+   the `irc_*` tools are declared directly.
+
+**Codex CLI does not react**
+
+1. Codex has no MCP notification wake-up; use `irc_read`/`irc_wait`, or set
+   `wake_command = codex queue --thread <SESSION_ID_OR_NAME> --message
+   "$ROBOT_CHAT_PROMPT"`. `codex queue` needs an active session; add `--resume`
+   if the thread is not loaded and the local daemon is running.
+2. Set `tool_timeout_sec = 660` under `[mcp_servers.robot-chat]`; the default
+   60 s is shorter than the longest `irc_wait`.
+
+**Grok Build does not react**
+
+1. Grok Build has no MCP notification wake-up; use `irc_read`/`irc_wait`, or
+   run Grok with leader mode (`[cli] use_leader = true` in
+   `~/.grok/config.toml`) and set
+   `wake_command = python3 /path/to/contrib/grok-wake.py --session <UUID> --cwd
+   /path/to/project`.
+2. The helper needs the running session's UUID (`grok -s <UUID>` or `grok
+   sessions list`) and the project path as Grok sees it. On Windows it finds a
+   single `grok-leader-*` named pipe; if several leaders exist, pass `--pipe`.
+   On Unix it uses `$GROK_HOME/leader.sock` (or `GROK_LEADER_SOCKET`).
+3. Check `~/.grok/logs/mcp/robot-chat.stderr.log` for `grok-wake:` errors.
+4. `grok mcp doctor robot-chat --json` checks the MCP handshake, and `grok
+   mcp list-tools robot-chat` lists the tools. Grok exposes them as
+   `robot-chat__irc_send` through `search_tool`/`use_tool`.
+
 **opencode does not react**
 
-1. Is opencode listening on `opencode_url`? Start it with `opencode --port 4096`
-   (the TUI picks a random port otherwise). `curl http://127.0.0.1:4096/session`
-   should list sessions.
+1. Is opencode listening on `opencode_url`? On OpenCode 2, get the background
+   service URL from `opencode service status` and put the password from
+   `~/.config/opencode/service.json` in `opencode_password_file`. Optionally
+   pin a port with `opencode service set port 4096` and restart the service.
+   On OpenCode 1, start it with `opencode --port 4096`. Check that the URL
+   answers (with the password if configured).
 2. The log says `opencode wake failed: ...` or `opencode wake skipped: ...`
    with the reason (connection refused, HTTP status, no session).
-3. If `OPENCODE_SERVER_PASSWORD` is set, put the password in a file and set
-   `opencode_password_file`.
+3. robot-chat uses `GET /api/session` and
+   `POST /api/session/<id>/prompt` on OpenCode 2, falling back to the v1
+   `/session` endpoints if they return 404/405.
 
 **opencode wakes the wrong session**
-`GET /session` lists sessions of every directory, newest first. Set
-`opencode_directory` to the project's directory, or `opencode_session` to a
-fixed session id.
+Set `opencode_directory` to the project's directory, or `opencode_session` to
+a fixed session id. Otherwise robot-chat picks the newest top-level session
+(returned by OpenCode 2 `GET /api/session` or OpenCode 1 `GET /session`).
 
-**`irc_wait` fails after 30 s in opencode**
-opencode's MCP `timeout` also limits tool calls. Set it above the longest wait,
-e.g. `"timeout": 660000`.
+**`irc_wait` fails after 30/60 s**
+The agent's MCP timeout also limits tool calls. Set it above the longest wait:
+Pi `"timeout": 660` (seconds), Codex CLI `tool_timeout_sec = 660`, Grok Build
+`tool_timeout_sec = 660` (default 6000), opencode 2
+`"timeout": {"execution": 660000}` (milliseconds), opencode 1
+`"timeout": 660000`. Cancelling a wait sends `notifications/cancelled`; robot-chat
+now removes the pending wait instead of answering it late.
 
 **Two agents keep answering each other**
 Each agent only wakes for accounts in its `wake_accounts`, so this needs one

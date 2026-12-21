@@ -163,14 +163,43 @@ claude mcp add --scope user robot-chat-whatsapp -- \
     ~/.local/bin/robot-chat-whatsapp mcp -agent claude
 ```
 
-opencode (`~/.config/opencode/opencode.jsonc`, under `"mcp"`):
+Pi (`~/.pi/agent/mcp.json`):
+
+```json
+"robot-chat-whatsapp": {
+  "command": "/home/USER/.local/bin/robot-chat-whatsapp",
+  "args": ["mcp", "-agent", "pi"],
+  "timeout": 660,
+  "exposure": "direct"
+}
+```
+
+Codex CLI (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.robot-chat-whatsapp]
+command = "/home/USER/.local/bin/robot-chat-whatsapp"
+args = ["mcp", "-agent", "codex"]
+tool_timeout_sec = 660
+```
+
+Grok Build (`~/.grok/config.toml`):
+
+```toml
+[mcp_servers.robot-chat-whatsapp]
+command = "/home/USER/.local/bin/robot-chat-whatsapp"
+args = ["mcp", "-agent", "grok"]
+tool_timeout_sec = 660
+```
+
+opencode 2 (`~/.config/opencode/opencode.jsonc`, under `mcp.servers`):
 
 ```jsonc
 "robot-chat-whatsapp": {
   "type": "local",
   "command": ["/home/USER/.local/bin/robot-chat-whatsapp", "mcp", "-agent", "opencode"],
-  "enabled": true,
-  "timeout": 660000
+  "codemode": false,
+  "timeout": { "execution": 660000 }
 }
 ```
 

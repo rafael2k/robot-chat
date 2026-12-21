@@ -191,6 +191,8 @@ int conf_load(conf_t *c, char const *path, char *err, size_t errlen)
             set_str(&c->wake_on, value);
         } else if (!strcmp(key, "wake_rate")) {
             c->wake_rate = atoi(value);
+        } else if (!strcmp(key, "wake_command")) {
+            set_str(&c->wake_command, value);
         } else if (!strcmp(key, "history")) {
             c->history = atoi(value);
         } else if (!strcmp(key, "opencode_url")) {
@@ -259,6 +261,7 @@ void conf_free(conf_t *c)
     list_free(&c->invite_allow);
     list_free(&c->wake_accounts);
     free(c->wake_on);
+    free(c->wake_command);
     free(c->opencode_url);
     free(c->opencode_session);
     free(c->opencode_directory);

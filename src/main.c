@@ -30,7 +30,7 @@ static void usage(FILE *f)
           "       robot-chat [-c CONFIG] listen\n"
           "\n"
           "CONFIG defaults to $ROBOT_CHAT_CONFIG or ~/.config/robot-chat/robot-chat.conf.\n"
-          "mcp     MCP server on stdin/stdout for Claude Code, opencode and other agents\n"
+          "mcp     MCP server on stdin/stdout for Claude Code, Pi, Codex CLI, opencode and other agents\n"
           "send    connect, send one message (newlines kept), disconnect\n"
           "listen  stay connected and print incoming messages as JSON lines\n", f);
 }
