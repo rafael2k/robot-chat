@@ -73,6 +73,22 @@ were removed from it.
 
 ## Wake-ups
 
+**Codex does not react to messages**
+
+Check `codex queue --help` and `codex mcp get robot-chat`. In the receiving
+thread call `irc_status` and check for `ready`, the expected
+`wake.codex_thread` and the sender's account in `wake.accounts`. Prefer the
+thread UUID if names overlap. The MCP process needs the same PATH and
+CODEX_HOME as the local CLI. If `irc_read` shows a null account, check
+server support for `account-tag`. For long waits set `tool_timeout_sec = 660`
+in the Codex MCP server configuration.
+
+If a prompt stays queued, check for a paused queue or pending approval in
+the inbox. A closed thread can lose its in-memory history. See the
+[inbox service](../README.md#keep-an-inbox-connected-on-linux) for unattended
+use. After changing an executable, restart old MCP processes. Re-reading
+an unchanged Codex configuration may leave the old executable running.
+
 **Claude Code does not react to messages**
 Work through these in order:
 
@@ -103,15 +119,6 @@ On claude.ai Team and Enterprise plans an admin must enable channels first.
 2. If `pi mcp list` shows the server but tool calls time out, check
    `"timeout": 660` in `~/.pi/agent/mcp.json` and `"exposure": "direct"` so
    the `irc_*` tools are declared directly.
-
-**Codex CLI does not react**
-
-1. Codex has no MCP notification wake-up; use `irc_read`/`irc_wait`, or set
-   `wake_command = codex queue --thread <SESSION_ID_OR_NAME> --message
-   "$ROBOT_CHAT_PROMPT"`. `codex queue` needs an active session; add `--resume`
-   if the thread is not loaded and the local daemon is running.
-2. Set `tool_timeout_sec = 660` under `[mcp_servers.robot-chat]`; the default
-   60 s is shorter than the longest `irc_wait`.
 
 **Grok Build does not react**
 

@@ -31,7 +31,7 @@ typedef struct {
 
 typedef struct {
     char *ref;
-    char *target, *from, *account;
+    char *target, *from, *account, *msgid;
     char time[32];
     char *text;
     size_t len;
@@ -270,6 +270,7 @@ static void inbatch_free(inbatch_t *b)
     free(b->target);
     free(b->from);
     free(b->account);
+    free(b->msgid);
     free(b->text);
 }
 
@@ -332,19 +333,22 @@ static void event_clear(event_t *e)
 {
     free(e->from);
     free(e->account);
+    free(e->msgid);
     free(e->target);
     free(e->text);
     memset(e, 0, sizeof(*e));
 }
 
 static void emit(session_t *s, ev_type_t type, char const *from, char const *account,
-                 char const *target, char const *text, char const *time)
+                 char const *target, char const *text, char const *time,
+                 char const *msgid)
 {
     uint64_t id = s->ev_next_id++;
     event_t *e = &s->ev[(id - 1) % s->ev_cap];
 
     event_clear(e);
     e->id = id;
+    e->msgid = msgid && *msgid ? xstrdup(msgid) : NULL;
     if (time != NULL && *time) {
         snprintf(e->time, sizeof(e->time), "%s", time);
     } else {
@@ -567,6 +571,8 @@ static void handle_batch(session_t *s, irc_message_t m)
         memset(b, 0, sizeof(*b));
         b->ref = xstrdup(ref + 1);
         b->target = xstrdup(arg(m, 2));
+        char const *msgid = tag_get(m, "msgid", NULL);
+        b->msgid = msgid ? xstrdup(msgid) : NULL;
         b->from = prefix_nick(m);
         b->account = tag_get(m, "account", NULL) ? xstrdup(tag_get(m, "account", NULL)) : NULL;
         snprintf(b->time, sizeof(b->time), "%s", time ? time : "");
@@ -576,7 +582,7 @@ static void handle_batch(session_t *s, irc_message_t m)
             inbatch_t *b = &s->inb[i];
 
             if (!strcmp(b->ref, ref + 1)) {
-                emit(s, EV_MESSAGE, b->from, b->account, b->target, b->text, b->time);
+                emit(s, EV_MESSAGE, b->from, b->account, b->target, b->text, b->time, b->msgid);
                 inbatch_free(b);
                 s->inb[i] = s->inb[--s->ninb];
                 break;
@@ -628,7 +634,7 @@ static void handle_privmsg(session_t *s, irc_message_t m, bool notice)
         notice = true;
     }
     emit(s, notice ? EV_NOTICE : EV_MESSAGE, from ? from : "server", account, target,
-         text, time);
+         text, time, tag_get(m, "msgid", NULL));
     free(action);
     free(from);
 }
@@ -712,7 +718,7 @@ static void handle_line(session_t *s, char const *line)
         if (streq_ci(arg(m, 1), s->nick)) {
             chan_del(s, arg(m, 0));
             emit(s, EV_KICK, pnick, tag_get(m, "account", NULL), arg(m, 0),
-                 m->argslen >= 3 ? last_arg(m) : "", tag_get(m, "time", NULL));
+                 m->argslen >= 3 ? last_arg(m) : "", tag_get(m, "time", NULL), NULL);
         }
     } else if (!strcmp(cmd, "NICK")) {
         if (streq_ci(pnick, s->nick)) {
@@ -723,7 +729,7 @@ static void handle_line(session_t *s, char const *line)
         char const *chan = arg(m, 1);
 
         emit(s, EV_INVITE, pnick, tag_get(m, "account", NULL), chan, chan,
-             tag_get(m, "time", NULL));
+             tag_get(m, "time", NULL), NULL);
         if (list_contains_ci(s->conf->invite_allow.v, s->conf->invite_allow.n, chan) &&
             valid_name(chan)) {
             queue_line(s, false, "JOIN %s", chan);
@@ -736,7 +742,7 @@ static void handle_line(session_t *s, char const *line)
         char *t = xasprintf("FAIL %s %s: %s", arg(m, 0), arg(m, 1), last_arg(m));
 
         set_error(s, "%s", t);
-        emit(s, EV_ERROR, pnick, NULL, NULL, t, NULL);
+        emit(s, EV_ERROR, pnick, NULL, NULL, t, NULL, NULL);
         free(t);
         if (s->state == ST_REGISTERING && !strcmp(arg(m, 1), "ACCOUNT_REQUIRED")) {
             disconnect(s, BACKOFF_AUTH_S);
@@ -751,7 +757,7 @@ static void handle_line(session_t *s, char const *line)
             : xasprintf("%s %s", cmd, last_arg(m));
 
         snprintf(s->last_error, sizeof(s->last_error), "%s", t);
-        emit(s, EV_ERROR, pnick, NULL, m->argslen >= 3 ? arg(m, 1) : NULL, t, NULL);
+        emit(s, EV_ERROR, pnick, NULL, m->argslen >= 3 ? arg(m, 1) : NULL, t, NULL, NULL);
         free(t);
     }
     free(pnick);

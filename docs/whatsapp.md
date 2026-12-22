@@ -154,6 +154,83 @@ to an allowlisted chat, or link the bridge again (a fresh history sync).
 
 After editing the profile: `systemctl --user restart robot-chat-whatsapp`.
 
+## Multiple numbers
+
+Run one `serve` process per linked device. Keep the original account's
+configuration unchanged. For example, put this second profile in
+`~/.config/robot-chat/whatsapp-work.conf` with mode 600.
+
+```ini
+store = ~/.local/share/robot-chat/whatsapp-work.db
+socket = ~/.local/state/robot-chat/whatsapp-work.sock
+my_name = me
+send_prefix = yes
+#chat = team 120363000000000000@g.us ro
+```
+
+Use a unique database and socket for each number. History, activity
+and default media paths follow the database name. Give each profile its
+own allowlist. Add known chats before pairing to capture the initial sync.
+For an IRC relay also use a separate IRC account, password file and
+channel prefix, for example `irc_channel_prefix = #work-`.
+
+```sh
+profile=$HOME/.config/robot-chat/whatsapp-work.conf
+robot-chat-whatsapp -c "$profile" serve -phone +5511999999999
+```
+
+Enter the pairing code on the second phone. In another terminal, check
+`robot-chat-whatsapp -c "$profile" status` and use
+`robot-chat-whatsapp -c "$profile" chats -recent` to find contacts. Stop
+the foreground process after sync. Copy the user service above to
+`robot-chat-whatsapp-work.service` and replace its launch line with
+
+```ini
+ExecStart=%h/.local/bin/robot-chat-whatsapp -c %h/.config/robot-chat/whatsapp-work.conf serve
+```
+
+Run `systemctl --user daemon-reload` and
+`systemctl --user enable --now robot-chat-whatsapp-work`. Register the
+second account under its own Codex MCP server name.
+
+```toml
+[mcp_servers.robot-chat-whatsapp-work]
+command = "/home/USER/.local/bin/robot-chat-whatsapp"
+args = ["-c", "/home/USER/.config/robot-chat/whatsapp-work.conf", "mcp", "-agent", "codex"]
+tool_timeout_sec = 660
+```
+
+Call `wa_status` on each server and check the chat list before sending.
+If a daemon works in a terminal but fails in Codex, check that they use
+the same socket. Either specify an absolute `socket` path in the profile
+or pass the correct `XDG_RUNTIME_DIR` in the MCP server's `env`.
+
+## Codex wake-ups
+
+To wake an existing [Codex inbox](../README.md#wake-an-idle-codex-thread)
+directly from WhatsApp, add these settings to the **bridge profile**.
+Use the MCP server name configured for that number. The example assumes
+`team` is already allowlisted.
+
+```ini
+codex_thread = Robot Chat
+codex_mcp_server = robot-chat-whatsapp-work
+codex_wake_chats = team
+```
+
+The `serve` process needs `codex` on PATH. For a user service you can add
+`Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin` under
+`[Service]`, reload systemd and restart the service. Only live incoming
+messages in the listed chats trigger a wake. Every participant in a
+listed group can trigger one. Own messages, edits and history syncs are
+excluded. Each daemon queues at most six prompts per minute. Excess
+messages remain readable with `wa_read`.
+
+The queued prompt identifies a server, message ID and timestamp. Codex
+needs permission to call `wa_read`. This setting grants no send access.
+Omit `codex_wake_chats` to disable automatic wake-ups. Avoid enabling both
+direct and relayed wake-ups for the same chat.
+
 ## Agents
 
 Claude Code:

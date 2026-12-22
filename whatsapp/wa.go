@@ -56,11 +56,12 @@ func openDevice(ctx context.Context, cfg *config) (*sqlstore.Container, *store.D
 }
 
 type bridge struct {
-	cfg  *config
-	cli  *whatsmeow.Client
-	hist *history
-	act  *activity
-	irc  *ircRelay
+	cfg   *config
+	cli   *whatsmeow.Client
+	hist  *history
+	act   *activity
+	irc   *ircRelay
+	wakes chan codexWake
 
 	histPath string     // allowlisted messages, kept across restarts
 	fail     chan error // fatal session events: logged out, replaced, banned
@@ -239,6 +240,7 @@ func (b *bridge) onMessage(e *events.Message) {
 		if b.irc != nil {
 			b.irc.relay(en)
 		}
+		b.wakeCodex(en)
 		b.runPendingBackfill(en.Chat)
 	}
 }

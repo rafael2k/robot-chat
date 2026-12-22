@@ -11,6 +11,7 @@ server; it holds the IRC connection for as long as the agent session lives.
    +--------------------------------------------+
    |  opencode:    POST /api/session/<id>/prompt (v2) or
    |               POST /session/<id>/prompt_async (v1)
+   |  Codex:       codex queue --thread <id> --message <event reference>
    |  Grok Build:  contrib/grok-wake.py -> leader socket (ACP)
    |  any:         wake_command with ROBOT_CHAT_* environment
 ```
@@ -127,10 +128,15 @@ shows it to the model only if it loaded robot-chat as a channel; other clients
 ignore it). If `opencode_url` is set, it posts a prompt to the newest opencode
 session through the v2 API (falling back to v1). If `wake_command` is set, it
 forks `/bin/sh -c` with the message in `ROBOT_CHAT_*` environment variables;
-IRC text is never interpolated into the command. Pi, Codex CLI and Grok Build
-use that hook because their MCP clients do not deliver server notifications to
-the model: Pi via `pi-msg`, Codex via `codex queue`, Grok Build via
-`contrib/grok-wake.py` and its leader socket.
+IRC text is never interpolated into the command. Pi uses `pi-msg` and Grok Build
+uses `contrib/grok-wake.py`. The loop tracks up to 64 concurrent commands
+and logs failures. Commands should provide their own timeouts.
+
+With `codex_thread` set, a nonblocking file lock on the profile selects
+one local MCP process to queue Codex wake-ups. All clients keep their own
+history. The sender runs one CLI child at a time, in order, with up to 64
+pending IDs and a 15-second timeout per child. Both kinds of child use
+/dev/null for stdin and stdout to keep the MCP stream separate.
 
 Gating on the account matters: on an IRC server nicks are claimed, while
 accounts are authenticated. On a server with strict nick reservation the two

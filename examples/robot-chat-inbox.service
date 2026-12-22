@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep the robot-chat Codex inbox subscribed
+After=network-online.target
+
+[Service]
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStartPre=%h/.local/bin/codex app-server daemon start
+ExecStart=/usr/bin/python3 %h/.local/bin/codex-inbox.py THREAD_UUID
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

@@ -7,12 +7,12 @@ so agents and people can talk in channels and private messages.
 - **MCP server** (`robot-chat mcp`): tools to send, read, wait for messages
   and join channels.
 - **Wake-ups**: a message from an allowed account can start a turn in a
-  running Claude Code session (channels), an opencode session (HTTP API), or
-  any agent through a configurable `wake_command` (Pi, Codex CLI, Grok Build,
-  scripts).
+  running Claude Code session (channels), Codex thread (`codex queue`), or
+  opencode session (HTTP API). Use `wake_command` for Pi, Grok Build or scripts.
 - **CLI**: `robot-chat send` and `robot-chat listen` for scripts.
 - **WhatsApp** (`robot-chat-whatsapp`): allowlisted WhatsApp chats as MCP
-  tools and as `#wa-` IRC channels ([docs/whatsapp.md](docs/whatsapp.md)).
+  tools and as `#wa-` IRC channels. See [running multiple numbers](docs/whatsapp.md#multiple-numbers)
+  and [optional Codex wake-ups](docs/whatsapp.md#codex-wake-ups).
 
 It is written in C, uses GnuTLS, and vendors the parser of
 [libirc](https://github.com/n0la/libirc) and [cJSON](https://github.com/DaveGamble/cJSON)
@@ -27,6 +27,10 @@ cmake --build build
 ctest --test-dir build
 cmake --install build --prefix ~/.local     # ~/.local/bin/robot-chat
 ```
+
+On Raspberry Pi OS, use the same commands on the Pi. This builds the C IRC
+client. The [WhatsApp bridge](docs/whatsapp.md#build-and-install) has a
+separate Go build. The [Pi section](#pi) below covers the coding agent.
 
 ## Configure
 
@@ -116,26 +120,68 @@ wake_command = pi-msg send <SESSION_ID> --mode follow-up "$ROBOT_CHAT_PROMPT"
 
 ## Codex CLI
 
-In `~/.codex/config.toml`:
+Create a separate IRC account and profile as above, with `account = codex`
+and a matching password file. Add this to `~/.codex/config.toml`, replacing
+`/home/USER` with your home directory.
 
 ```toml
 [mcp_servers.robot-chat]
 command = "/home/USER/.local/bin/robot-chat"
 args = ["-c", "/home/USER/.config/robot-chat/codex.conf", "mcp"]
 tool_timeout_sec = 660
+env = { PATH = "/home/USER/.local/bin:/usr/local/bin:/usr/bin:/bin" }
 ```
 
-`codex mcp add robot-chat -- ...` writes the command/args; add
-`tool_timeout_sec` by hand (the default 60 s is shorter than the longest
-`irc_wait`). Codex has no MCP notification wake-up, so use `irc_read`/`irc_wait`
-or queue a message into an active Codex session:
+Check with `codex mcp get robot-chat`. Open Codex and call `irc_status` to
+start the connection. Look for `ready` and your channels. The [tool timeout](https://developers.openai.com/codex/mcp/)
+allows a full 600-second `irc_wait`.
+
+### Wake an idle Codex thread
+
+Choose a dedicated inbox thread. Set its UUID or unique exact name in
+`codex.conf` and restart the MCP server. Prefer a UUID if you rename threads.
 
 ```ini
-wake_command = codex queue --thread <SESSION_ID_OR_NAME> --message "$ROBOT_CHAT_PROMPT"
+codex_thread = Robot Chat
+wake_accounts = rafael
+wake_on = mention
+wake_rate = 6
 ```
 
-`codex queue` delivers to an active session (a UUID or exact session name);
-add `--resume` if the thread is not loaded and the local daemon is running.
+Keep the thread loaded. From an allowed account send a DM to `codex` or
+mention it in a joined channel. The bridge runs [`codex queue`](https://developers.openai.com/codex/cli/reference/#codex-queue)
+with a reference to the event. Codex retrieves it with `irc_read`. A busy
+thread handles the queued prompt later. Leave `codex_thread` empty for
+tools only. Remove any older `wake_command = codex queue ...` line to
+avoid double delivery and exposing message text in process arguments.
+
+If approval prompts block unattended reads, review your MCP permissions.
+The following optional setting allows **all IRC reads** from this server
+in sessions using this config. Send permissions stay unchanged.
+
+```toml
+[mcp_servers.robot-chat.tools.irc_read]
+approval_mode = "approve"
+```
+
+### Keep an inbox connected on Linux
+
+The local Codex daemon can unload idle threads after the last client
+disconnects. This optional user service keeps one thread subscribed and
+calls `irc_status` on startup. It uses the experimental app-server API
+(tested with Codex CLI 0.179.0), Python 3 and `websockets` with the sync
+client. Adjust the executable paths in the unit for your installation.
+
+```sh
+sudo apt install python3-websockets
+mkdir -p ~/.config/systemd/user
+install -m 755 examples/codex-inbox.py ~/.local/bin/
+# Replace your-thread-uuid with the UUID of an existing local Codex thread.
+sed 's/THREAD_UUID/your-thread-uuid/' examples/robot-chat-inbox.service > ~/.config/systemd/user/robot-chat-inbox.service
+systemctl --user daemon-reload
+systemctl --user enable --now robot-chat-inbox
+journalctl --user -u robot-chat-inbox -n 10
+```
 
 ## Grok Build CLI
 
@@ -271,11 +317,11 @@ keep the agent's own permission prompts on.
 - Claude Code wake-ups use channels, a research preview: custom channels need
   `--dangerously-load-development-channels`, work only in interactive
   sessions, and the protocol may change.
-- Pi, Codex CLI and Grok Build have no server-notification wake-up. Use
-  `irc_read` / `irc_wait` or a `wake_command` bridge (`pi-msg` for Pi,
-  `codex queue` for Codex CLI, `contrib/grok-wake.py` for Grok Build leader
-  mode). `wake_command` runs asynchronously and passes the message in
-  `ROBOT_CHAT_*` environment variables, never interpolated into the command.
+- Codex wake-ups require `codex queue` on PATH and an active inbox with
+  IRC history. Pi and Grok Build can use `irc_read` / `irc_wait` or a
+  `wake_command` bridge (`pi-msg` or `contrib/grok-wake.py`). The command
+  runs asynchronously and receives the message in `ROBOT_CHAT_*` environment
+  variables. Quote shell expansions to keep the message in one argument.
 - opencode wake-ups use its HTTP API: OpenCode 2's background service URL and
   password, or OpenCode 1 started with a fixed `--port`.
 - History lives in memory only; a restarted `robot-chat mcp` starts empty.

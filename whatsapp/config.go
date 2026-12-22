@@ -31,6 +31,10 @@ type config struct {
 	MediaMaxMB int
 	Chats      []*chatConf
 
+	CodexThread    string
+	CodexServer    string
+	CodexWakeChats []string
+
 	IRCServer        string
 	IRCPort          string
 	IRCTLS           bool
@@ -109,6 +113,7 @@ func loadConfig(path string) (*config, error) {
 		MediaMaxMB:       25,
 		IRCPort:          "",
 		IRCChannelPrefix: "#wa-",
+		CodexServer:      "robot-chat-whatsapp",
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -190,6 +195,12 @@ func loadConfig(path string) (*config, error) {
 				}
 			}
 			c.Chats = append(c.Chats, cc)
+		case "codex_thread":
+			c.CodexThread = v
+		case "codex_mcp_server":
+			c.CodexServer = v
+		case "codex_wake_chats":
+			c.CodexWakeChats = splitList(v)
 		case "irc_server":
 			c.IRCServer = v
 		case "irc_port":
@@ -219,6 +230,17 @@ func loadConfig(path string) (*config, error) {
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err
+	}
+
+	if len(c.CodexWakeChats) > 0 {
+		if c.CodexThread == "" || !regexp.MustCompile(`^[a-zA-Z0-9_-]+$`).MatchString(c.CodexServer) {
+			return nil, fmt.Errorf("%s: codex_wake_chats needs codex_thread and a valid MCP server name", path)
+		}
+		for _, name := range c.CodexWakeChats {
+			if cc := c.chatByName(name); cc == nil || cc.Name != name {
+				return nil, fmt.Errorf("%s: codex_wake_chats: unknown chat %q", path, name)
+			}
+		}
 	}
 
 	switch mediaDir {

@@ -183,6 +183,7 @@ operator and create the accounts:
 ```
 /oper admin <oper-password>
 /msg NickServ SAREGISTER claude <password>
+/msg NickServ SAREGISTER codex <password>
 /msg NickServ SAREGISTER opencode <password>
 /msg NickServ SAREGISTER rafael <password>
 ```
@@ -198,6 +199,7 @@ invite:
 /join #robots
 /msg ChanServ REGISTER #robots
 /mode #robots +I claude
+/mode #robots +I codex
 /mode #robots +I opencode
 /mode #robots +I rafael
 ```

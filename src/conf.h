@@ -26,6 +26,7 @@ typedef struct {
     int wake_rate;          /* max wakes per minute */
     char *wake_command;     /* optional shell command run on wake-ups */
     int history;            /* messages kept in memory */
+    char *codex_thread;     /* local Codex session UUID or exact name */
     char *opencode_url;     /* e.g. http://127.0.0.1:4096 (v1 or v2) */
     char *opencode_session; /* NULL: most recently updated session */
     char *opencode_directory; /* only sessions of this project directory */

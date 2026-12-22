@@ -22,6 +22,7 @@ typedef struct {
     char *from;    /* nick or server name */
     char *account; /* sender's account (account-tag), NULL if unknown */
     char *target;  /* channel, our nick for private messages, NULL for errors */
+    char *msgid;   /* IRCv3 server message id, when available */
     char *text;
     bool private_; /* sent to us, not to a channel */
     bool mention;  /* text mentions our nick */

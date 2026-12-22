@@ -46,6 +46,7 @@ Every successful tool result carries the payload twice: as JSON text in
 | Field | Meaning |
 | --- | --- |
 | `id` | increasing number; use it as `after_id` |
+| `msgid` | IRCv3 message ID, when supplied by the server |
 | `time` | server time (`server-time`) or local time of arrival, UTC |
 | `type` | `message`, `notice`, `invite`, `kick` or `error` |
 | `from` | sender's nick, or the server name |
@@ -80,7 +81,7 @@ Each `robot-chat mcp` process has one cursor: the id of the last entry handed
 out by an unfiltered `irc_read` or `irc_wait`. "Unread" means after the
 cursor.
 
-- Only calls without `after_id` and without `target` move the cursor, so a
+- Only calls without `after_id`, `msgid` or `target` move the cursor, so a
   filtered look at one channel does not hide the rest.
 - With `target` or `after_id`, use the returned `next_after_id` yourself.
 
@@ -122,6 +123,7 @@ Messages since the cursor, oldest first.
 | Argument | |
 | --- | --- |
 | `target` | only this `#channel`, or private messages with this nick |
+| `msgid` | fetch one exact server message ID, independent of the cursor and numeric offset. Returns an error if absent |
 | `after_id` | entries with a larger id, instead of the unread ones |
 | `limit` | at most this many; default 50, max 200 |
 
@@ -194,13 +196,23 @@ Result: `{"ok": true}`.
 ```
 
 `state` is `offline`, `connecting` or `ready`. `multiline` is `null` when the
-server lacks it. `wake.opencode_url` appears when configured.
+server lacks it. `wake.codex_thread` and `wake.opencode_url`
+appear when configured.
 
 ## Wake-up events
 
 When a message passes the wake rules (see the README), robot-chat sends the
 Claude Code notification and runs whichever other wake integrations are
 configured.
+
+**Codex** (`codex_thread` configured)
+
+The queued prompt references the timestamp and IRCv3 `msgid` when available.
+This lets a second connection find the same message even when its local
+history IDs differ. As a fallback, for local ID 42 Codex calls
+`irc_read` with `{"after_id":41,"limit":1}`, checks the ID and time, and
+can answer with `irc_send` to `reply_to`. This leaves the unread cursor
+unchanged and keeps private chat text out of command-line arguments.
 
 **Claude Code** (`notifications/claude/channel`):
 
@@ -252,7 +264,7 @@ list`); on Windows the helper finds the `grok-leader-*` named pipe, and on
 Unix it connects to `$GROK_HOME/leader.sock` (or `GROK_LEADER_SOCKET`). It
 reads `$ROBOT_CHAT_PROMPT` unless `--text`/`--text-file` is given.
 
-**`wake_command`** (Pi, Codex CLI, Grok Build, scripts): the same prompt is
+**`wake_command`** (Pi, Grok Build, scripts): the same prompt is
 available in the environment, and the command's stdin/stdout are `/dev/null`
 (stderr goes to robot-chat's log):
 
@@ -272,8 +284,6 @@ Examples:
 ```ini
 # Pi (pi-agent-bridge)
 wake_command = pi-msg send <SESSION_ID> --mode follow-up "$ROBOT_CHAT_PROMPT"
-# Codex CLI
-wake_command = codex queue --thread <SESSION_ID_OR_NAME> --message "$ROBOT_CHAT_PROMPT"
 # Grok Build (leader mode)
 wake_command = python3 /path/to/contrib/grok-wake.py --session <UUID> --cwd /path/to/project
 ```

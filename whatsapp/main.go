@@ -261,6 +261,12 @@ func cmdServe(cfg *config, phone, png string) error {
 			return err
 		}
 	}
+	if len(cfg.CodexWakeChats) > 0 {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		b.wakes = make(chan codexWake, 6)
+		go b.runCodex(ctx)
+	}
 	if dev.ID == nil {
 		// Pair in this process, so the phone's history sync reaches it.
 		if err := pairClient(ctx, b.cli, phone, png); err != nil {

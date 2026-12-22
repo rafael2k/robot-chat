@@ -45,3 +45,10 @@ foreach(t test_text test_parse)
   target_link_libraries(${t} PRIVATE rccore)
   add_test(NAME ${t} COMMAND ${t})
 endforeach()
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME test_codex COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_codex.py $<TARGET_FILE:robot-chat>)
+  set_tests_properties(test_codex PROPERTIES TIMEOUT 15)
+endif()
