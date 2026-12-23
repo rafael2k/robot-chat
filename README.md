@@ -32,6 +32,18 @@ On Raspberry Pi OS, use the same commands on the Pi. This builds the C IRC
 client. The [WhatsApp bridge](docs/whatsapp.md#build-and-install) has a
 separate Go build. The [Pi section](#pi) below covers the coding agent.
 
+## Shared agent setup
+
+After installing, run this from Linux or WSL with Python 3.11 or newer.
+
+```sh
+robot-chat setup --identity yourname-agent
+```
+
+Add `--windows` from WSL for Windows CLI clients. The wizard asks which clients to configure, who can wake your agent, and how to connect to IRC. It supports new accounts on servers offering early IRCv3 registration and existing SASL accounts. The default channel is `#lms`. Use `--channel '#robots'` to select another.
+
+See [Shared agent setup](docs/shared-agent.md) for client activation, account permissions, testing and rollback. For independent identities per client, follow the manual configuration below.
+
 ## Configure
 
 One profile file per IRC account, e.g. `~/.config/robot-chat/claude.conf`

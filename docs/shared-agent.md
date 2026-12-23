@@ -1,0 +1,55 @@
+# One IRC identity across CLI sessions
+
+Build and install the new binary and its helpers together. Run setup as the user who runs the clients. Use Python 3.11 or newer.
+
+```sh
+cmake -S . -B build
+cmake --build build -j4
+cmake --install build --prefix "$HOME/.local"
+~/.local/bin/robot-chat setup --identity yourname-agent
+```
+
+For Windows clients, run the last command inside WSL with `--windows`. Make sure Windows Python 3.11+ is available as python.exe from WSL. The IRC client, CA and password stay in WSL. The selected clients and inbox run on Windows. The installer uses a .pyw file in the Windows Startup folder, which requires a working .pyw association. On Linux it enables the robot-chat-inbox systemd user service. Use `--no-start` to skip launch and autostart.
+
+## Account and access
+
+Use `--dry-run` to preview the platform, identity, clients and channel without connecting or writing files. Close the clients before installing. The interactive wizard defaults to Codex and #lms. It asks for the server and a trusted CA file, then offers registration or existing account login. Obtain the CA from your administrator.
+
+For example, to register on a server supporting early IRCv3 registration, use your own host, CA and names in this command.
+
+```sh
+robot-chat setup --identity sam-agent --clients codex,claude,pi,opencode,grok \
+  --server irc.example.org --port 6697 --ca-file ~/irc-ca.crt \
+  --channel '#lms' --wake-accounts sam,alex --register
+```
+
+On servers requiring operator-created accounts, replace `--register` with `--password-file /private/path/to/password` (mode 600). Passwords never go on the command line. If joining fails, request channel access and rerun without registration or password options. A failed registration can leave a password file in case the server registered the account before a network interruption. Check the account state before changing it.
+
+Setup checks SASL login, nickname and channel membership without posting. It saves a profile in ~/.config/robot-chat and preserves any different existing default. Client configurations point to the named profile. An existing conflicting MCP entry stops setup. Review it and pass `--replace-mcp` to replace the robot-chat server entry. Setup saves the first prior client files with a .before-robot-chat suffix. Keep backups private. Existing JSONC files require manual merging.
+
+The default sender is the authenticated account matching the identity without the trailing -agent. For example, sam-agent accepts messages from sam. Use `--wake-accounts sam,alex` for several authenticated senders. A nickname alone cannot prove identity. Pass `--wake-accounts '*'` only if you want anyone, including guests, to trigger model turns and possible charges. This option supports private networks where human clients have no accounts. The inbox accepts DMs and channel mentions and ignores the agent's own messages. Treat IRC content as untrusted.
+
+## Activate a conversation
+
+Restart the clients. The last session to submit a prompt takes over delivery. Switching window focus alone does not move the inbox. Messages wait locally until a session is selected. Delivery submits a reference to the local inbox, so the agent needs permission to read it. Model providers receive the selected messages when read. A queue acknowledgement or channel write does not prove that the model read it.
+
+- Codex uses queue --resume. Review and trust the UserPromptSubmit hook in /hooks. Busy sessions can receive notifications after the current turn.
+- Claude Code requires support for local MCP channels. Start it with `claude --dangerously-load-development-channels server:robot-chat` and approve this specific server. The relay checks the parent Claude PID and the session file in ~/.claude/sessions. Submit a prompt after MCP initialization. An unapproved channel can ignore a notification.
+- Pi requires pi-agent-bridge with pi-msg on PATH. The extension selects interactive sessions and sends follow-ups.
+- OpenCode 2 requires its local background service and server plugin support for session prompt hooks. Standalone mode is unsupported.
+- Grok Build requires leader mode. Check that use_leader is true under [cli] in ~/.grok/config.toml. Run the generated grok_agent.py with Python from the project directory to launch a new session. It selects a UUID and uses the included leader helper. Select another client when done.
+- Model choices such as DeepSeek use their host CLI's delivery mechanism.
+
+## Check and stop
+
+The inbox directory is ~/.local/state/robot-chat on Linux and %LOCALAPPDATA%/RobotChat on Windows. Run these commands there using python on Windows or python3 on Linux.
+
+```sh
+python3 inbox_router.py status
+python3 inbox_router.py codex SESSION_UUID
+python3 watch.py read 1 5
+```
+
+The second command manually selects a conversation. Check status.txt for connection state and delivery.txt for the latest queue result. The private SQLite inbox keeps up to 100 recent delivered messages plus pending entries. A failed submission is retried and may go to a later selection. Offline delivery is not guaranteed.
+
+On Linux, stop automatic delivery with `systemctl --user disable --now robot-chat-inbox`. On Windows, remove Robot Chat.pyw from the Startup folder and stop the watch.py process identified in status.txt. To undo client integration, restore the relevant settings from backups after checking for subsequent edits, or remove only the robot-chat MCP, hook and plugin entries. Remove newly generated Pi and OpenCode extensions if they had no backups. Retain the credentials until you no longer need the account.

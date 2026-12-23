@@ -28,6 +28,7 @@ static void usage(FILE *f)
     fputs("usage: robot-chat [-c CONFIG] mcp\n"
           "       robot-chat [-c CONFIG] send TARGET [TEXT]   (TEXT from stdin if omitted or -)\n"
           "       robot-chat [-c CONFIG] listen\n"
+          "       robot-chat setup --identity NAME [options]   (setup --help for details)\n"
           "\n"
           "CONFIG defaults to $ROBOT_CHAT_CONFIG or ~/.config/robot-chat/robot-chat.conf.\n"
           "mcp     MCP server on stdin/stdout for Claude Code, Pi, Codex CLI, opencode and other agents\n"
@@ -187,6 +188,28 @@ int main(int argc, char **argv)
         return 2;
     }
     cmd = argv[optind++];
+    if (!strcmp(cmd, "setup")) {
+        char *exe = realpath("/proc/self/exe", NULL);
+        if (!exe || path != NULL) {
+            fprintf(stderr, "robot-chat setup requires Linux or WSL and does not take -c.\n");
+            free(exe);
+            free(path);
+            return 2;
+        }
+        *strrchr(exe, '/') = 0;
+        char *script = xasprintf("%s/../share/robot-chat/setup_agent.py", exe);
+        if (access(script, R_OK) != 0) {
+            free(script);
+            script = xasprintf("%s/setup_agent.py", exe);
+        }
+        free(exe);
+        argv[0] = "python3";
+        argv[1] = script;
+        execvp(argv[0], argv);
+        perror("robot-chat setup: python3");
+        free(script);
+        return 1;
+    }
     if (path == NULL) {
         path = conf_default_path();
     }

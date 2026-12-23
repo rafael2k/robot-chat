@@ -39,6 +39,13 @@ target_link_libraries(robot-chat PRIVATE rccore)
 target_compile_options(robot-chat PRIVATE -Wall -Wextra)
 install(TARGETS robot-chat RUNTIME DESTINATION bin)
 
+set(inbox_files setup_agent.py inbox_router.py inbox_listener.py claude_inbox.py
+    grok-wake.py pi-inbox.ts opencode-inbox.js)
+foreach(file IN LISTS inbox_files)
+  configure_file(contrib/${file} ${file} COPYONLY)
+  install(FILES contrib/${file} DESTINATION share/robot-chat)
+endforeach()
+
 enable_testing()
 foreach(t test_text test_parse)
   add_executable(${t} tests/${t}.c)
@@ -51,4 +58,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME test_codex COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_codex.py $<TARGET_FILE:robot-chat>)
   set_tests_properties(test_codex PROPERTIES TIMEOUT 15)
+endif()
+if(Python3_Interpreter_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL 3.11)
+  add_test(NAME test_inbox COMMAND ${Python3_EXECUTABLE} -B
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_inbox.py)
+  find_program(OPENSSL_TOOL openssl)
+  if(OPENSSL_TOOL AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME test_setup COMMAND ${Python3_EXECUTABLE} -B
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_setup.py $<TARGET_FILE:robot-chat>)
+    set_tests_properties(test_setup PROPERTIES TIMEOUT 45)
+  endif()
 endif()
