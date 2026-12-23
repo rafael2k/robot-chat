@@ -7,20 +7,12 @@ import sqlite3
 import threading
 
 from datetime import datetime, timezone
-from inbox_router import ROOT as root, notify, lock_file, HIDDEN
+from inbox_router import ROOT as root, notify, lock_file, HIDDEN, open_inbox, trim_history
 
 config = json.loads((root / "clients.json").read_text(encoding="utf-8-sig"))
 listen = [*config["mcp"][:-1], "listen"]
 name = config["nick"].lower()
 channels = {c.lower() for c in config["channels"]}
-
-
-def db():
-    con = sqlite3.connect(root / "inbox.sqlite", timeout=10)
-    con.execute(
-        "create table if not exists inbox (id integer primary key autoincrement, mid text unique, data text, queued integer default 0)"
-    )
-    return con
 
 
 def addressed(e):
@@ -45,9 +37,31 @@ def record(con, e):
             "insert or ignore into inbox(mid,data) values (?,?)",
             (e.get("msgid"), json.dumps(e)),
         )
-        con.execute(
-            "delete from inbox where queued=1 and id not in (select id from inbox order by id desc limit 100)"
-        )
+
+
+def read_messages(con, bounds):
+    # Bound even a full read to the current inbox, and release the SQLite
+    # read lock before writing each batch to a potentially slow pipe.
+    low, high = bounds
+    high = min(high, con.execute("select coalesce(max(id),0) from inbox").fetchone()[0])
+    start = low
+    while start <= high:
+        rows = con.execute(
+            "select id,data from inbox where id between ? and ? order by id limit 100",
+            (start, high),
+        ).fetchall()
+        if not rows:
+            break
+        for i, data in rows:
+            print(i, data)
+        start = rows[-1][0] + 1
+    sys.stdout.flush()
+    if start > low:
+        with con:
+            con.execute(
+                "update inbox set fetched=1 where id between ? and ?", (low, high)
+            )
+            trim_history(con)
 
 
 def status(state):
@@ -60,17 +74,14 @@ def main():
     os.umask(0o077)
     if len(sys.argv) > 1 and sys.argv[1] == "read":
         bounds = tuple(map(int, sys.argv[2:])) or (0, 2**63 - 1)
-        for i, data in db().execute(
-            "select id,data from inbox where id between ? and ? order by id", bounds
-        ):
-            print(i, data)
+        read_messages(open_inbox(), bounds)
         return
     lock = open(root / "watch.lock", "a+b")
     try:
         lock_file(lock)
     except OSError:
         return
-    con = db()
+    con = open_inbox()
     threading.Thread(target=notify, daemon=True).start()
     while True:
         try:

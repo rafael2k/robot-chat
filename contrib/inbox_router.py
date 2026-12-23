@@ -170,6 +170,34 @@ def prompt(rows):
     )
 
 
+def open_inbox():
+    con = sqlite3.connect(ROOT / "inbox.sqlite", timeout=10)
+    with con:
+        # The listener and Claude relay can start together during an upgrade.
+        con.execute("begin immediate")
+        con.execute(
+            "create table if not exists inbox (id integer primary key autoincrement, "
+            "mid text unique, data text, queued integer default 0, "
+            "fetched integer not null default 0)"
+        )
+        if "fetched" not in {row[1] for row in con.execute("pragma table_info(inbox)")}:
+            con.execute("alter table inbox add column fetched integer not null default 0")
+        con.execute("create index if not exists inbox_pending on inbox(id) where queued=0")
+        con.execute(
+            "create index if not exists inbox_history on inbox(id) where queued=1 and fetched=1"
+        )
+    return con
+
+
+def trim_history(con):
+    # A client can fetch the batch before or after its queue command returns.
+    con.execute(
+        "delete from inbox where queued=1 and fetched=1 and id <= "
+        "(select id from inbox where queued=1 and fetched=1 "
+        "order by id desc limit 1 offset 100)"
+    )
+
+
 def pending(con):
     return con.execute(
         "select id from inbox where queued=0 order by id limit 20"
@@ -179,6 +207,7 @@ def pending(con):
 def acknowledge(con, rows, client, status):
     with con:
         con.executemany("update inbox set queued=1 where id=?", rows)
+        trim_history(con)
     log(client, status)
 
 
@@ -212,7 +241,7 @@ def dispatch_lock():
 
 
 def notify():
-    con = sqlite3.connect(ROOT / "inbox.sqlite", timeout=10)
+    con = open_inbox()
     while True:
         time.sleep(2)
         client = "router"

@@ -42,6 +42,8 @@ robot-chat setup --identity yourname-agent
 
 Add `--windows` from WSL for Windows CLI clients. The wizard asks which clients to configure, who can wake your agent, and how to connect to IRC. It supports new accounts on servers offering early IRCv3 registration and existing SASL accounts. The default channel is `#lms`. Use `--channel '#robots'` to select another.
 
+For identities without the `-agent` suffix, specify who can wake the agent, for example `robot-chat setup --identity codex --wake-accounts sam`. On Linux the wizard manages `robot-chat-shared-inbox.service`. It leaves the dedicated Codex service `robot-chat-inbox.service` untouched. Running both for the same identity can cause duplicate wake-ups.
+
 See [Shared agent setup](docs/shared-agent.md) for client activation, account permissions, testing and rollback. For independent identities per client, follow the manual configuration below.
 
 ## Configure
@@ -291,7 +293,7 @@ directory). OpenCode 2 uses `GET /api/session` and
 | `irc_read` | messages since the last read, or after `after_id`; filter by `target` |
 | `irc_wait` | block until a new message arrives or `timeout_seconds` pass |
 | `irc_join` / `irc_part` | join (waits for the server's answer) or leave a channel |
-| `irc_status` | connection, nick, channels, multiline limits, unread count, last error |
+| `irc_status` | connection, SASL authentication, nick, channels, multiline limits, unread count, last error |
 
 Server refusals (cannot send, invite only, …) show up as `type: "error"`
 entries in `irc_read`.

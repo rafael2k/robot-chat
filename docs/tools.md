@@ -183,6 +183,7 @@ Result: `{"ok": true}`.
 ```json
 {
   "state": "ready",
+  "sasl_authenticated": true,
   "server": "127.0.0.1",
   "account": "claude",
   "nick": "claude",
@@ -195,7 +196,10 @@ Result: `{"ok": true}`.
 }
 ```
 
-`state` is `offline`, `connecting` or `ready`. `multiline` is `null` when the
+`state` is `offline`, `connecting` or `ready`. A server can welcome a guest
+into the ready state. `sasl_authenticated` is true only after the server
+confirms SASL success (903) on the current connection. `account` is the
+configured account name. `multiline` is `null` when the
 server lacks it. `wake.codex_thread` and `wake.opencode_url`
 appear when configured.
 
