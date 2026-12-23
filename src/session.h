@@ -43,6 +43,7 @@ int session_timeout_ms(session_t *s);
 void session_tick(session_t *s, bool readable);
 
 bool session_ready(session_t *s);
+bool session_sasl_authenticated(session_t *s);
 bool session_outq_empty(session_t *s);
 void session_quit(session_t *s, char const *reason);
 

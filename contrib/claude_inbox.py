@@ -15,6 +15,7 @@ from inbox_router import (
     HIDDEN,
     acknowledge,
     current,
+    open_inbox,
     pending,
     prompt,
 )
@@ -31,7 +32,7 @@ def output(line):
 
 def alerts():
     ready.wait()
-    con = sqlite3.connect(ROOT / "inbox.sqlite", timeout=10)
+    con = open_inbox()
     path = Path.home() / ".claude" / "sessions" / f"{os.getppid()}.json"
     while True:
         time.sleep(2)

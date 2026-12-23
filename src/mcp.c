@@ -913,6 +913,7 @@ static cJSON *status_payload(mcp_t *m)
     char * const *cv = session_channels(m->s, &n);
 
     cJSON_AddStringToObject(o, "state", session_state(m->s));
+    cJSON_AddBoolToObject(o, "sasl_authenticated", session_sasl_authenticated(m->s));
     cJSON_AddStringToObject(o, "server", m->c->server);
     cJSON_AddStringToObject(o, "account", m->c->account);
     cJSON_AddStringToObject(o, "nick", session_nick(m->s));

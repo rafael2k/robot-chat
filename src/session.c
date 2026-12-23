@@ -57,6 +57,7 @@ struct session {
 
     char *nick;
     char *caps_ls;
+    bool sasl_authenticated;
     bool cap_sasl, cap_multiline, cap_batch, cap_tags;
     size_t ml_max_bytes, ml_max_lines;
 
@@ -289,6 +290,7 @@ static void disconnect(session_t *s, int retry_s)
     net_close(s->net);
     s->net = NULL;
     s->state = ST_OFFLINE;
+    s->sasl_authenticated = false;
     s->inlen = 0;
     outq_clear(s);
     chans_clear(s);
@@ -676,7 +678,8 @@ static void handle_line(session_t *s, char const *line)
         if (!strcmp(arg(m, 0), "+")) {
             send_sasl_plain(s);
         }
-    } else if (!strcmp(cmd, "903")) {
+    } else if (!strcmp(cmd, "903") && s->state == ST_REGISTERING && s->cap_sasl) {
+        s->sasl_authenticated = true;
         queue_line(s, true, "CAP END");
     } else if (!strcmp(cmd, "902") || !strcmp(cmd, "904") || !strcmp(cmd, "905") ||
                !strcmp(cmd, "906") || !strcmp(cmd, "908")) {
@@ -886,6 +889,11 @@ void session_tick(session_t *s, bool readable)
 bool session_ready(session_t *s)
 {
     return s->state == ST_READY;
+}
+
+bool session_sasl_authenticated(session_t *s)
+{
+    return s->sasl_authenticated;
 }
 
 bool session_outq_empty(session_t *s)

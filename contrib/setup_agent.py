@@ -22,6 +22,7 @@ except ImportError:
     sys.exit("robot-chat setup requires Python 3.11 or newer")
 
 HERE = Path(__file__).resolve().parent
+SHARED_UNIT = "robot-chat-shared-inbox.service"
 CLIENTS = ("codex", "claude", "pi", "opencode", "grok")
 
 
@@ -124,13 +125,14 @@ def verify(cmd, nick, channel):
             while time.monotonic() < deadline:
                 reply = call("tools/call", dict(name="irc_status", arguments={}), i)
                 status = json.loads(reply["content"][0]["text"])
+                ready = status.get("state") == "ready"
+                if ready and not status.get("sasl_authenticated"):
+                    raise ValueError("Server did not confirm SASL login (903)")
                 if status.get("last_error"):
                     raise ValueError(
-                        "IRC login or channel join failed. Check account, certificate and channel access."
+                        "SASL login or channel join failed. Check account, certificate and channel access."
                     )
-                if status.get("state") == "ready" and channel.lower() in map(
-                    str.lower, status["channels"]
-                ):
+                if ready and channel.lower() in map(str.lower, status["channels"]):
                     if status["nick"].lower() != nick.lower():
                         raise ValueError("Server assigned a different nickname")
                     return
@@ -138,7 +140,7 @@ def verify(cmd, nick, channel):
                 time.sleep(0.25)
             raise ValueError("Timed out joining " + channel)
         finally:
-            p.terminate()
+            p.stdin.close()
             try:
                 p.wait(timeout=3)
             except sp.TimeoutExpired:
@@ -273,6 +275,37 @@ def toml_server(text, cmd, replace=False):
             for k, v in entry.items()
         )
     )
+
+
+def shared_unit():
+    def quote(value):
+        return (
+            json.dumps(str(value), ensure_ascii=False)
+            .replace("%", "%%")
+            .replace("$", "$$")
+        )
+
+    watch = Path.home() / ".local/state/robot-chat/watch.py"
+    return (
+        "[Unit]\nDescription=Robot Chat shared inbox\n[Service]\n"
+        f"ExecStart={quote(sys.executable)} {quote(watch)}\n"
+        "Restart=always\nRestartSec=10\nUMask=0077\n[Install]\nWantedBy=default.target\n"
+    )
+
+
+def check_services():
+    directory = Path.home() / ".config/systemd/user"
+    unit = directory / SHARED_UNIT
+    if unit.is_symlink() or (unit.exists() and unit.read_text() != shared_unit()):
+        raise ValueError(f"Existing {unit} differs. Review it before setup.")
+    previous = directory / "robot-chat-inbox.service"
+    if previous.is_file():
+        if "watch.py" in previous.read_text():
+            raise ValueError(
+                f"Legacy shared inbox found at {previous}. Disable it and move the "
+                "old unit aside before enabling the new listener."
+            )
+        print(f"Leaving existing {previous} untouched. Check for duplicate wake-ups.")
 
 
 def install(config, clients, no_start, replace=False):
@@ -422,23 +455,11 @@ raise SystemExit(subprocess.call(["grok","-s",sid,*sys.argv[1:]]))
                 plan(dest, source)
     save(settings, config)
     if not no_start and not win:
-        service = home / ".config/systemd/user/robot-chat-inbox.service"
-
-        def quote(value):
-            return (
-                json.dumps(str(value), ensure_ascii=False)
-                .replace("%", "%%")
-                .replace("$", "$$")
-            )
-
-        plan(
-            service,
-            "[Unit]\nDescription=Robot Chat inbox\n[Service]\nExecStart="
-            + quote(py)
-            + " "
-            + quote(root / "watch.py")
-            + "\nRestart=always\nRestartSec=10\nUMask=0077\n[Install]\nWantedBy=default.target\n",
-        )
+        service = home / ".config/systemd/user" / SHARED_UNIT
+        unit = shared_unit()
+        plan(service, unit)
+        if service in changes and changes[service][0] is not None:
+            raise ValueError(f"Existing {service} differs. Review it before setup.")
     for path, (prior, new) in changes.items():
         if (path.read_bytes() if path.exists() else None) != prior or path.is_symlink():
             raise ValueError("Configuration changed during setup: " + str(path))
@@ -470,8 +491,8 @@ raise SystemExit(subprocess.call(["grok","-s",sid,*sys.argv[1:]]))
     else:
         for action in (
             ["daemon-reload"],
-            ["enable", "robot-chat-inbox"],
-            ["restart", "robot-chat-inbox"],
+            ["enable", SHARED_UNIT],
+            ["restart", SHARED_UNIT],
         ):
             sp.run(["systemctl", "--user", *action], check=True)
     print("Restart clients, then submit a prompt to select the receiving session.")
@@ -521,7 +542,8 @@ def main():
     )
     ap.add_argument(
         "--wake-accounts",
-        help="Comma-separated authenticated IRC accounts, or * to include guests",
+        help="Comma-separated IRC accounts or * to include guests. Required for "
+        "non-interactive setup unless the identity ends in -agent.",
     )
     args = ap.parse_args()
     if not re.fullmatch(
@@ -550,21 +572,35 @@ def main():
     print(
         "Direct messages and mentions wake the selected AI session. Choosing * also allows unverified senders."
     )
-    if args.dry_run:
-        return
-    binary = HERE / "robot-chat"
-    if not binary.exists():
-        binary = HERE.parents[1] / "bin/robot-chat"
+    if not args.windows and not args.no_start:
+        check_services()
+    nick = args.identity.lower()
+    default = nick.removesuffix("-agent") if nick.endswith("-agent") else None
     accounts = args.wake_accounts
-    if not accounts and sys.stdin.isatty():
+    if accounts is None and not args.dry_run and sys.stdin.isatty():
+        hint = f" [{default}]" if default else " (required)"
         accounts = input(
-            "Who may wake the agent? IRC accounts separated by commas, or * for anyone [identity owner]: "
+            f"Who may wake the agent? Comma-separated IRC accounts or * for anyone{hint}: "
         ).strip()
-    accounts = accounts or args.identity.removesuffix("-agent")
+    accounts = accounts or default
+    if not accounts:
+        if args.dry_run:
+            print("Supply --wake-accounts or enter an account during interactive setup.")
+            return
+        ap.error("Specify --wake-accounts for an identity without the -agent suffix")
     if accounts != "*" and not re.fullmatch(
         r"[a-zA-Z0-9_.-]+(,[a-zA-Z0-9_.-]+)*", accounts
     ):
         ap.error("Invalid wake accounts")
+    senders = [name for name in accounts.lower().split(",") if name != nick]
+    if not senders:
+        ap.error("--wake-accounts must include someone other than the agent")
+    if args.dry_run:
+        print("Wake accounts:", ", ".join(senders))
+        return
+    binary = HERE / "robot-chat"
+    if not binary.exists():
+        binary = HERE.parents[1] / "bin/robot-chat"
     cmd = profile(args, binary)
     if args.windows:
         cmd = ["wsl.exe", "-d", os.environ["WSL_DISTRO_NAME"], "--exec", *cmd]
@@ -573,7 +609,7 @@ def main():
             nick=args.identity,
             channels=[args.channel],
             mcp=cmd,
-            wake_accounts=accounts.lower().split(","),
+            wake_accounts=senders,
         ),
         replace=args.replace_mcp,
         clients=clients,
