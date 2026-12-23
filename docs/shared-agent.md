@@ -40,6 +40,20 @@ Restart the clients. The last session to submit a prompt takes over delivery. Sw
 - Grok Build requires leader mode. Check that use_leader is true under [cli] in ~/.grok/config.toml. Run the generated grok_agent.py with Python from the project directory to launch a new session. It selects a UUID and uses the included leader helper. Select another client when done.
 - Model choices such as DeepSeek use their host CLI's delivery mechanism.
 
+## Limit which projects can be woken
+
+A wake-up is a full model turn, so even a one-line chat message resends the session's whole context. If the session has been idle longer than its prompt cache lasts (typically five minutes to an hour), none of that is cached: a forgotten session with 300k tokens of context pays for all 300k as uncached input.
+
+Do not count on the client to prevent this. Claude Code can [compact long idle conversations](https://code.claude.com/docs/en/prompt-caching) and may show a dialog when you resume an old one, but its documentation does not say that either applies to channel messages, and nobody is at the keyboard to answer a dialog.
+
+To limit wake-ups to some projects, add `wake_projects` to clients.json in the inbox directory:
+
+```json
+"wake_projects": ["~/robot-chat", "~/another-project"]
+```
+
+Subdirectories are included. Prompts in other projects no longer move the inbox, so the last allowed session stays selected and can still be woken. Keep that one small, because this setting limits projects, not context size. If there is none, messages wait in the inbox. An empty list disables wake-ups, and leaving the setting out allows every project. The irc_* tools stay available everywhere. Changes apply without a restart, and rerunning setup keeps them.
+
 ## Check and stop
 
 The inbox directory is ~/.local/state/robot-chat on Linux and %LOCALAPPDATA%/RobotChat on Windows. Run these commands there using python on Windows or python3 on Linux.
@@ -50,6 +64,6 @@ python3 inbox_router.py codex SESSION_UUID
 python3 watch.py read 1 5
 ```
 
-The second command manually selects a conversation. Check status.txt for connection state and delivery.txt for the latest queue result. The private SQLite inbox keeps up to 100 recent delivered messages plus pending entries. A failed submission is retried and may go to a later selection. Offline delivery is not guaranteed.
+The second command manually selects a conversation. With `wake_projects` set, add the project directory as a last argument (OpenCode sessions are looked up automatically). Check status.txt for connection state and delivery.txt for the latest queue result. The private SQLite inbox keeps up to 100 recent delivered messages plus pending entries. A failed submission is retried and may go to a later selection. Offline delivery is not guaranteed.
 
 On Linux, stop automatic delivery with `systemctl --user disable --now robot-chat-inbox`. On Windows, remove Robot Chat.pyw from the Startup folder and stop the watch.py process identified in status.txt. To undo client integration, restore the relevant settings from backups after checking for subsequent edits, or remove only the robot-chat MCP, hook and plugin entries. Remove newly generated Pi and OpenCode extensions if they had no backups. Retain the credentials until you no longer need the account.

@@ -74,6 +74,35 @@ class InboxTest(unittest.TestCase):
             router.claim("codex", "a/b")
         self.assertEqual(router.current()["client"], "grok")
 
+    def test_wake_projects(self):
+        root = router.ROOT
+        for name in ("allowed/sub", "allowed-not", "other"):
+            (root / name).mkdir(parents=True)
+
+        def configure(**config):
+            (root / "clients.json").write_text(json.dumps(config))
+
+        configure()
+        self.assertTrue(router.claim("codex", "any", str(root / "other")))
+        configure(wake_projects=[str(root / "allowed")])
+        with self.assertRaises(ValueError):  # Selected before the restriction.
+            router.current()
+        self.assertTrue(router.claim("claude", "good", str(root / "allowed/sub")))
+        for name in ("other", "allowed-not"):
+            self.assertFalse(router.claim("codex", "bad", str(root / name)))
+        self.assertEqual(router.current()["session"], "good")
+        configure(wake_projects=[])
+        self.assertFalse(router.claim("codex", "bad", str(root / "allowed")))
+        configure(wake_projects="allowed")
+        with self.assertRaises(ValueError):
+            router.claim("codex", "bad", str(root / "allowed"))
+
+    @patch.object(router, "opencode_request")
+    def test_opencode_directory(self, request):
+        (router.ROOT / "clients.json").write_text("{}")
+        request.return_value = b'{"data": {"location": {"directory": "/project"}}}'
+        self.assertEqual(router.opencode_directory("ses_test"), "/project")
+
     def test_queue(self):
         import sqlite3
 

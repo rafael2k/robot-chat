@@ -23,16 +23,41 @@ PREFIX = "[Robot Chat • incoming]"
 CLIENTS = ("codex", "pi", "opencode", "claude", "grok")
 
 
+def settings():
+    return json.loads((ROOT / "clients.json").read_text(encoding="utf-8-sig"))
+
+
+def allowed(cwd):
+    """Check wake_projects, if set. Subdirectories of a listed project count."""
+    try:
+        projects = settings().get("wake_projects")
+    except FileNotFoundError:
+        return True
+    if projects is None:
+        return True
+    if not isinstance(projects, list):
+        raise ValueError("wake_projects must be a list of directories")
+    path = Path(os.path.realpath(cwd))
+    return any(
+        path.is_relative_to(os.path.realpath(os.path.expanduser(p))) for p in projects
+    )
+
+
 def claim(client, sid, cwd=None):
+    """Select a session. Return False, keeping the old one, if its project is not allowed."""
     if client not in CLIENTS or not re.fullmatch(r"[a-zA-Z0-9_-]{1,160}", sid):
         raise ValueError("Invalid Robot Chat destination")
+    cwd = cwd or os.getcwd()
+    if not allowed(cwd):
+        return False
     ROOT.mkdir(exist_ok=True, parents=True)
     tmp = ROOT / (uuid.uuid4().hex + ".tmp")
     tmp.write_text(
-        json.dumps(dict(client=client, session=sid, cwd=cwd or os.getcwd())),
+        json.dumps(dict(client=client, session=sid, cwd=cwd)),
         encoding="utf8",
     )
     tmp.replace(ROOT / "active.json")
+    return True
 
 
 def claude_ready(sid):
@@ -45,7 +70,10 @@ def claude_ready(sid):
 
 
 def current():
-    return json.loads((ROOT / "active.json").read_text(encoding="utf8"))
+    target = json.loads((ROOT / "active.json").read_text(encoding="utf8"))
+    if not allowed(target["cwd"]):  # wake_projects may have changed since the claim.
+        raise ValueError("Selected session is outside wake_projects")
+    return target
 
 
 def run(args, text=None, timeout=30):
@@ -61,7 +89,7 @@ def run(args, text=None, timeout=30):
     )
 
 
-def opencode(config, sid, text):
+def opencode_request(config, sid, method, suffix="", body=None):
     url = run([config["opencode"], "service", "status"]).stdout.strip()
     match = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/?", url)
     if not match or not re.fullmatch(r"ses_[a-zA-Z0-9_-]+", sid):
@@ -73,16 +101,28 @@ def opencode(config, sid, text):
     conn = http.client.HTTPConnection("127.0.0.1", int(match[1]), timeout=15)
     try:
         conn.request(
-            "POST",
-            "/api/session/" + sid + "/prompt",
-            json.dumps({"text": text, "delivery": "queue"}),
+            method,
+            "/api/session/" + sid + suffix,
+            body,
             {"Content-Type": "application/json", "Authorization": "Basic " + auth},
         )
         response = conn.getresponse()
         if response.status // 100 != 2:
             raise OSError("OpenCode HTTP " + str(response.status))
+        return response.read()
     finally:
         conn.close()
+
+
+def opencode(config, sid, text):
+    body = json.dumps({"text": text, "delivery": "queue"})
+    opencode_request(config, sid, "POST", "/prompt", body)
+
+
+def opencode_directory(sid):
+    # Plugins run in the shared service, whose working directory is not the project.
+    data = json.loads(opencode_request(settings(), sid, "GET"))
+    return data["data"]["location"]["directory"]
 
 
 def dispatch(config, target, text):
@@ -189,10 +229,7 @@ def notify():
                 client = target["client"]
                 if client == "claude":  # Claimed by the matching MCP channel process.
                     continue
-                config = json.loads(
-                    (ROOT / "clients.json").read_text(encoding="utf-8-sig")
-                )
-                result = dispatch(config, target, prompt(rows))
+                result = dispatch(settings(), target, prompt(rows))
                 acknowledge(con, rows, client, result)
             time.sleep(8)
         except (
@@ -212,10 +249,17 @@ if __name__ == "__main__":
     if client == "status":
         print(current())
     elif len(sys.argv) > 2:
-        claim(client, sys.argv[2])
+        sid = sys.argv[2]
+        cwd = sys.argv[3] if len(sys.argv) > 3 else None
+        if client == "opencode" and not cwd:
+            cwd = opencode_directory(sid)
+        if not claim(client, sid, cwd):
+            print("Not selected: project is not in wake_projects")
     else:
         event = json.load(sys.stdin)
         if client == "claude" and not claude_ready(event["session_id"]):
             sys.exit(0)
         if not event.get("agent_id") and not event.get("prompt", "").startswith(PREFIX):
-            claim(client, event["session_id"], event.get("cwd"))
+            # Claude's event cwd follows cd, so prefer the directory it was started in.
+            project = os.getenv("CLAUDE_PROJECT_DIR") if client == "claude" else None
+            claim(client, event["session_id"], project or event.get("cwd"))
